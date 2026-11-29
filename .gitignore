@@ -1,0 +1,74 @@
+# ============================================================
+# 只发布客户端（C_v1.0）。B 端 / 官网 / 运维 / 逆向产物一律不进仓库。
+# 2026-11-29 恢复：这个文件曾变成 0 字节，导致 GitHub Desktop 冒出 8338 个变更
+# （含 .AAA\B\.env 真盐、sportoa.db、99MB 的 zip），千万不要直接 Commit。
+# ============================================================
+/B_v1.0/
+/site/
+/docs/
+/.AAA/
+/server/
+/SportRun.WechatSport/
+/v0.1/
+/C_v0.1/
+/unpacked/
+/rev/
+/samples/
+/shots/
+/track_cs/
+/tools/
+/build/
+/dist/
+/out/
+/runtime/
+/log.log
+/tmp_dbstat.py
+
+# ==================== 密钥 / 凭据（绝对不能提交） ====================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cert.pem
+**/.cloudflared/
+**/cloudflared-named.yml
+
+# ==================== 数据库 / 用户数据 ====================
+*.db
+*.db-wal
+*.db-shm
+*.db.bak
+**/data/
+**/backups/
+config.json
+config.bak-*
+config.json.bak-*
+**/.client_v2/
+run_state.json
+results.jsonl
+faq_remote.json
+accounts.json
+
+# ==================== 日志 / 缓存 ====================
+*.log
+logs/
+__pycache__/
+*.py[cod]
+!C_v1.0/ui/_qtw_app_v02.pyc
+*.bak-*
+.pytest_cache/
+
+# ==================== 打包产物 ====================
+*.zip
+*.7z
+*.exe
+/C_v1.0/AAA_official verion/
+/C_v1.0/rev/
+/C_v1.0/dist/
+/C_v1.0/build/
+/C_v1.0/out/
+/C_v1.0/logs/
+# ==================== 体积 / 隐私：不提交截图与轨迹样本 ====================
+/C_v1.0/assets/screens/
+/C_v1.0/samples/
