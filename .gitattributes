@@ -1,0 +1,12 @@
+# 行尾统一：仓库里一律存 LF，检出时按类型还原
+* text=auto
+*.py text eol=lf
+*.spec text eol=lf
+*.md text eol=lf
+*.iss text eol=lf
+*.bat text eol=crlf
+*.txt text eol=crlf
+*.zip binary
+*.pyc binary
+*.png binary
+*.ico binary

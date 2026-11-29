@@ -37,6 +37,37 @@ def _log(msg: str) -> None:
     print("[ui-drag] " + msg)
 
 
+def _inside(obj, container, limit: int = 8) -> bool:
+    """obj 是不是 container 本身或它的子孙。"""
+    w = obj
+    for _ in range(limit):
+        if w is None:
+            return False
+        if w is container:
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def _free_target(obj, dlg) -> bool:
+    """这个按下点能不能当「窗口把手」用。
+
+    * 在遮罩上 → 能（整块空白都算把手）；
+    * 在弹窗卡片里 → 只有卡片本身和纯文字标签能，按钮 / 输入框 / 下拉 / 滚动条一律不接管，
+      否则点按钮会被当成拖拽。
+    """
+    try:
+        from PySide6.QtWidgets import QLabel
+    except Exception:  # noqa: BLE001
+        return True
+    card = getattr(dlg, "widget", None)
+    if card is None or not _inside(obj, card):
+        return True                      # 不在卡片里 = 在遮罩上
+    if obj is card:
+        return True
+    return isinstance(obj, QLabel)
+
+
 def _dlg_of(obj):
     """obj 属于哪个 MaskDialogBase（自身 / 它的 windowMask / 它的子孙）。"""
     try:
@@ -64,32 +95,39 @@ class _MaskDragFilter(_QObject):
         self._dlg = None
         self._start = None
         self._win0 = None
-        self._dlg0 = None
 
     # ---- 内部 ---- #
     def _reset(self):
         self._dlg = None
         self._start = None
         self._win0 = None
-        self._dlg0 = None
 
     def _begin(self, dlg, gpos) -> bool:
         parent = dlg.parentWidget()
         if parent is None or not parent.isVisible():
             return False
         try:
-            from PySide6.QtCore import QPoint
-            zero = QPoint(0, 0)
             self._dlg = dlg
             self._start = gpos
-            self._win0 = parent.mapToGlobal(zero)
-            self._dlg0 = dlg.mapToGlobal(zero)
+            # 用 pos()（窗口外框坐标）而不是 mapToGlobal(0,0)（客户区坐标）：
+            # 两者差一个边框厚度，混用会让每次拖拽都偏几像素（实测 message box 偏 2px，
+            # Windows 原生边框下会偏 8px）。
+            self._win0 = parent.pos()
             return True
         except Exception:  # noqa: BLE001
             self._reset()
             return False
 
     def _move_to(self, gpos) -> None:
+        """只移动主窗口 —— 弹窗会自己跟着走，千万别再单独 move 它。
+
+        MaskDialogBase 是 QDialog(parent=主窗口) + FramelessWindowHint，
+        setGeometry(0, 0, parent.w, parent.h)：它是「挂在父窗口坐标系里的顶层窗口」，
+        父窗口 move 时 Windows/Qt 会连它一起搬（实测 pos 恒为 0,0、全局坐标跟着变）。
+        2026-11-29 的事故就是这里多写了一句 dlg.move(_dlg0 + delta)：
+        主窗口走 delta，弹窗走 2×delta —— 拖一下窗口，弹窗直接飞出去，
+        遮罩也不再盖住窗口（截图里那块突兀的空白就是这么来的）。
+        """
         dlg = self._dlg
         if dlg is None:
             return
@@ -98,7 +136,6 @@ class _MaskDragFilter(_QObject):
         try:
             if parent is not None:
                 parent.move(self._win0 + delta)
-            dlg.move(self._dlg0 + delta)
         except Exception:  # noqa: BLE001
             self._reset()
 
@@ -116,12 +153,9 @@ class _MaskDragFilter(_QObject):
                 dlg = _dlg_of(obj)
                 if dlg is None:
                     return False
-                # 点在弹窗本体（含按钮）上就交给它自己处理
-                try:
-                    if obj is getattr(dlg, "widget", None):
-                        return False
-                except Exception:  # noqa: BLE001
-                    pass
+                # 点在按钮 / 输入框上就交给它自己处理，别抢成拖拽
+                if not _free_target(obj, dlg):
+                    return False
                 ok = self._begin(dlg, e.globalPosition().toPoint())
                 if _DEBUG and ok:
                     _log("grab %r" % (dlg,))

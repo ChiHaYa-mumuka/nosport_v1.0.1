@@ -53,7 +53,7 @@ def _popup(title: str, text: str):
         pass
 
 
-CLIENT_VER = "1.0.2"
+CLIENT_VER = "1.0.3"
 
 
 def _wmpf_precheck() -> str:

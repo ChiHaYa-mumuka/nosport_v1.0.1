@@ -27,6 +27,37 @@ from qfluentwidgets import MessageBox
 # --------------------------------------------------------------------------- #
 # 1) 后台任务
 # --------------------------------------------------------------------------- #
+def _pretty_error(exc: BaseException) -> str:
+    """把异常翻成「给人看」的一行字。
+
+    为什么不能直接 traceback.format_exc()：界面（pyc 里 _login_flow_fail）拿到错误
+    文本后用正则抓「第一个数字」当剩余秒数，traceback 的第一行永远是
+    'File "qt_worker.py", line 48, in run' —— 于是限速提示恒定显示「再等 48 秒」，
+    等一分钟也没用（真实秒数在 BError.retry_after 里躺着，从没进过文本）。
+
+    所以这里：限速类错误把真实秒数写在最前面，别的错误只给「代码: 消息」，
+    完整 traceback 仍旧打日志，不影响排查。
+    """
+    code = str(getattr(exc, "code", "") or "")
+    msg = str(getattr(exc, "message", "") or exc or "").strip()
+    status = int(getattr(exc, "status", 0) or 0)
+    sec = getattr(exc, "retry_after", 0) or 0
+    try:
+        sec = int(sec)
+    except Exception:  # noqa: BLE001
+        sec = 0
+    if code == "RATE_LIMITED" or "频繁" in msg or sec:
+        if sec > 0:
+            return f"{sec} 秒后再试 RATE_LIMITED：{msg or '请求过于频繁'}"
+        return f"RATE_LIMITED：{msg or '请求过于频繁，等一会儿再试'}"
+    if code.startswith("HTTP_") and status >= 500:
+        return (f"HTTP_{status}：B 端暂时连不上（网关/隧道问题），"
+                f"过 1 分钟再点【登录 / 注册】。")
+    if code:
+        return f"{code}：{msg}"
+    return msg or type(exc).__name__
+
+
 class Worker(QThread):
     """跑一个阻塞函数：done(结果) / failed(异常文本)。"""
 
@@ -46,8 +77,12 @@ class Worker(QThread):
     def run(self) -> None:  # noqa: D401
         try:
             self.result = self._fn(*self._args, **self._kwargs)
-        except Exception:  # noqa: BLE001
-            self.error = traceback.format_exc()
+        except Exception as exc:  # noqa: BLE001
+            self.error = _pretty_error(exc)
+            try:
+                print(traceback.format_exc(), flush=True)   # 日志里留全栈，界面只给一行
+            except Exception:  # noqa: BLE001
+                pass
             self.failed.emit(self.error)
             return
         self.done.emit(self.result)

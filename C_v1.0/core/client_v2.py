@@ -59,7 +59,7 @@ RESULT_FILE = STATE_DIR / "results.jsonl"          # op=done/error 只投递一�
 PENDING_FILE = STATE_DIR / "pending_report.json"   # 断网时补报队列（G9）
 
 DEFAULT_BASE = os.environ.get("C2_BASE", "http://127.0.0.1:8000")
-CLIENT_VER = os.environ.get("C2_VER", "1.0.2")
+CLIENT_VER = os.environ.get("C2_VER", "1.0.3")
 CLIENT_OS = "windows"
 
 # 上游只认小程序请求头；这两个值不含任何秘密，只是伪装客户端标识
@@ -327,10 +327,12 @@ class B:
         return self.post("/api/notice/ack", {"ids": ids, "client_acked_at": now()})
 
     def login_wx(self, openid: str, userid: str, student_no: str, **extra) -> dict:
+        # 不重试：登录/注册是「一次点击一次请求」的写操作，B 端对它有 IP/学号双限速。
+        # 以前 502 也会重试 3 次 → 点一下打 4 发，把限速桶吃满，随后所有人都被 429 挡住。
         body = {"openid": openid, "userid": userid, "student_no": student_no,
                 "client_ver": CLIENT_VER}
         body.update({k: v for k, v in extra.items() if v not in (None, "")})
-        return self.post("/api/auth/wx", body)
+        return self.post("/api/auth/wx", body, timeout=45, retries=0)
 
     def me(self) -> dict:
         return self.get("/api/auth/me", timeout=20)
