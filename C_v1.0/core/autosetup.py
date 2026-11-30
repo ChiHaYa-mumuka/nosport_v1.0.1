@@ -179,11 +179,54 @@ def _deep_find(obj, names, depth=0):
     return None
 
 
+def _probe_student(log=print) -> dict:
+    """queryStudentInfo：只看学生档案，不看跑步状态。
+
+    这是「学校码 / 学号」最稳的来源。getRunLine 在「上游存在未结束的跑步记录」
+    时直接回 000012，新号第一次识别必然拿不到 schoolId，之前就卡在
+    「缺少 schoolId、areaNo」——换这条接口补，不依赖跑步状态。
+    """
+    if not fr.OPENID:
+        return {}
+    try:
+        d = json.loads(fr.post("/f/api/queryStudentInfo", {"openid": fr.OPENID},
+                               timeout=15))
+    except Exception as exc:  # noqa: BLE001
+        log(f"[识别] 学生档案查询跳过（{type(exc).__name__}: {exc}）")
+        return {}
+    if str(d.get("retcode")) != "000000":
+        return {}
+    return {"schoolId": str(d.get("schoolId") or ""),
+            "studentNo": str(d.get("studentNo") or ""),
+            "schoolName": str(d.get("schoolName") or "")}
+
+
+def _find_dangling(data: dict) -> dict:
+    """上游最新一条还没结束的跑步记录（status=0 且没有 endTime）。
+
+    上游按「最新一条记录」判定：它没结束，getRunLine / startRun 一律回
+    000012「存在未结束的跑步记录，请先结束该次跑步！」，跟跑相关的功能全废。
+    """
+    lst = (data or {}).get("runList") or []
+    if not lst:
+        return {}
+    first = lst[0]
+    if str(first.get("status")) == "0" and not first.get("endTime"):
+        return {"detailId": str(first.get("detailId") or ""),
+                "startTime": str(first.get("startTime") or ""),
+                "actualMileage": str(first.get("actualMileage") or "")}
+    return {}
+
+
 def probe_backend(log=print) -> dict:
     """拉 runtermRecord 补齐学校名/区域名/达标里程；失败只是少几条信息，不影响识别。"""
     out = {"school_name": "", "area_name": "", "mileage_target": None,
-           "studentNo": "", "schoolId": "", "areaNo": ""}
+           "studentNo": "", "schoolId": "", "areaNo": "", "dangling": {}}
+    stu = _probe_student(log=log)
     if not fr.OPENID or not fr.USERID:
+        if stu.get("schoolId"):
+            out["schoolId"] = stu["schoolId"]
+            out["areaNo"] = stu["schoolId"] + "01"
         return out
     try:
         raw = fr.post("/f/api/runtermRecord",
@@ -192,9 +235,15 @@ def probe_backend(log=print) -> dict:
         data = json.loads(raw)
     except Exception as exc:  # noqa: BLE001
         log(f"[识别] 后端查询跳过（{type(exc).__name__}: {exc}）")
+        if stu.get("schoolId"):
+            out["schoolId"] = stu["schoolId"]
+            out["areaNo"] = stu["schoolId"] + "01"
         return out
     if str(data.get("retcode")) not in ("000000", "None"):
         log(f"[识别] 后端查询未成功: {str(raw)[:160]}")
+        if stu.get("schoolId"):
+            out["schoolId"] = stu["schoolId"]
+            out["areaNo"] = stu["schoolId"] + "01"
         return out
     out["school_name"] = str(_deep_find(data, ["schoolName", "schoolname"]) or "")
     out["area_name"] = str(_deep_find(data, ["areaName", "areaname"]) or "")
@@ -207,10 +256,34 @@ def probe_backend(log=print) -> dict:
     # getRunLine 的响应里带 schoolId（areaNo 允许留空，服务端会自己认）；
     # 拿到 schoolId 后用「schoolId+01」当 areaNo 试一次，成功才采用（单校区学校都是 01）。
     sid, ano = _probe_line(log=log)
+    if not sid and stu.get("schoolId"):
+        sid = stu["schoolId"]
     if sid:
         out["schoolId"] = sid
     if ano:
         out["areaNo"] = ano
+    elif sid:
+        # getRunLine 被挡住（典型：上游还有一单没结束 → 000012）时，区域码按
+        # 「学校码+01」先填上（单校区学校都是这个规律，双校区回头可在高级里手改）。
+        out["areaNo"] = sid + "01"
+        log(f"[识别] 区域码按约定推成 {out['areaNo']}（学校码+01）")
+    if not out["studentNo"] and stu.get("studentNo"):
+        out["studentNo"] = stu["studentNo"]
+    if not out["school_name"] and stu.get("schoolName"):
+        out["school_name"] = stu["schoolName"]
+    dang = _find_dangling(data)
+    if dang:
+        out["dangling"] = dang
+        log("[识别] !! 上游还有一次跑步没结束：%s（%s，已跑 %s 公里）"
+            % (dang.get("detailId"), dang.get("startTime"), dang.get("actualMileage")))
+        log("[识别] !! 它会让「开始跑步」直接被上游拒（000012），"
+            "请到手机小程序 跑步记录 → 最上面那条 → 点「强制停止」")
+        try:
+            import status_bus
+            status_bus.set_stage("上游还有一次跑步没结束，先去手机小程序点「强制停止」",
+                                 "不结束它，开跑会被上游拒绝（000012）", code="识别")
+        except Exception:  # noqa: BLE001
+            pass
     log(f"[识别] 后端: 学校={out['school_name'] or '-'} 区域={out['area_name'] or '-'} "
         f"达标里程={out['mileage_target'] or '-'} 学校码={out['schoolId'] or '-'} "
         f"区域码={out['areaNo'] or '-'} 学号={out['studentNo'] or '-'}")

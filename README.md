@@ -2,7 +2,7 @@
 
 Windows 桌面客户端（PySide6 / Qt）。本仓库**只包含客户端源码**，服务端、官网、隧道配置、打包产物均不在此仓库。
 
-- 最新发布：v1.0.9（b29） https://b.nosport.run/download/Nosport-1.0.9-win64-b29.zip
+- 最新发布：v1.0.11（b31） https://b.nosport.run/download/Nosport-1.0.11-win64-b31.zip
 - 使用说明：[C_v1.0/使用说明.txt](C_v1.0/使用说明.txt)、[C_v1.0/先看这个喵~.txt](C_v1.0/先看这个喵~.txt)
 - 许可：[MIT](LICENSE)
 

@@ -210,8 +210,13 @@ def _hard_force_update() -> None:
         return
     _orig = cls._ask
 
-    def _ask(self, title, body, yes="确定", no="取消"):   # noqa: ANN001
-        rv = _orig(self, title, body, yes, no)
+    def _ask(self, *a, **kw):                        # noqa: ANN001
+        # 注意：pyc 里 _ask 还有 swap= 之类的关键字参数（例如「还差账号信息」那个
+        # 左右按钮对调的对话框），所以这里必须 *a/**kw 全透传。以前写死
+        # (self, title, body, yes, no)，一点「开始跑步」就 TypeError: unexpected
+        # keyword argument 'swap' —— 主界面直接崩。
+        rv = _orig(self, *a, **kw)
+        title = a[0] if a else kw.get("title", "")
         if "必须更新" in str(title):
             try:
                 print("[更新] 当前版本已停止支持，已打开下载页，程序退出", flush=True)
@@ -269,7 +274,8 @@ def _in_app_update() -> None:
         return
     _orig = cls._after_boot
 
-    def _after_boot(self, res):                    # noqa: ANN001
+    def _after_boot(self, *a, **kw):               # noqa: ANN001
+        res = a[0] if a else kw.get("res")
         try:
             pol = (res or {}).get("policy") or {}
             action = str(pol.get("action") or "")
@@ -294,10 +300,14 @@ def _in_app_update() -> None:
                 pol2["action"] = "none"
                 res2 = dict(res or {})
                 res2["policy"] = pol2
-                return _orig(self, res2)
+                if a:
+                    return _orig(self, res2, *a[1:], **kw)
+                return _orig(self, res2, **kw)
         except Exception as e:                     # noqa: BLE001
             print("[更新] 软件内更新失败，回退原流程：%s: %s" % (type(e).__name__, e), flush=True)
-        return _orig(self, res)
+        if a:
+            return _orig(self, *a, **kw)
+        return _orig(self, res, **kw)
 
     try:
         cls._after_boot = _after_boot

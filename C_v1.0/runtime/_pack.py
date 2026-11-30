@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 
 TAG = sys.argv[1] if len(sys.argv) > 1 else "b3"
-VER = "1.0.9"
+VER = "1.0.11"
 ZIPNAME = "Nosport-%s-win64-%s.zip" % (VER, TAG)
 
 HIDDEN = [

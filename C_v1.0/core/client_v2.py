@@ -59,7 +59,7 @@ RESULT_FILE = STATE_DIR / "results.jsonl"          # op=done/error 只投递一�
 PENDING_FILE = STATE_DIR / "pending_report.json"   # 断网时补报队列（G9）
 
 DEFAULT_BASE = os.environ.get("C2_BASE", "http://127.0.0.1:8000")
-CLIENT_VER = os.environ.get("C2_VER", "1.0.9")
+CLIENT_VER = os.environ.get("C2_VER", "1.0.11")
 CLIENT_OS = "windows"
 
 # 上游只认小程序请求头；这两个值不含任何秘密，只是伪装客户端标识
