@@ -285,6 +285,12 @@ def wait_for_connect(state, hooker, wait: float, window: float = 30.0, log=print
     deadline = time.time() + float(wait)
     nxt_status = time.time() + status_every
     nxt_probe = time.time() + 2.0
+    try:
+        import status_bus
+        status_bus.set_stage("正在等微信小程序回连",
+                             "先在微信里打开「思博特运动」小程序，停在首页", code="识别")
+    except Exception:  # noqa: BLE001
+        pass
 
     while time.time() < deadline and not state.session_ready.is_set():
         if stop_flag is not None and stop_flag.is_set():
@@ -304,10 +310,24 @@ def wait_for_connect(state, hooker, wait: float, window: float = 30.0, log=print
             left = max(0.0, deadline - time.time())
             seen = ", ".join(sorted({str(p["scene"]) for p in gate.pending})) or "-"
             log(f"[scene] 等待回连中... 剩余 {left:.0f}s | 待确认 scene: {seen}")
+            try:
+                import status_bus
+                status_bus.set_stage("等待小程序回连…还剩 %.0f 秒" % left,
+                                     "别关小程序；挂着代理/VPN 时先把代理关掉", code="识别")
+            except Exception:  # noqa: BLE001
+                pass
         time.sleep(tick)
 
     connected = state.session_ready.is_set()
     gate.finish(connected)
+    try:
+        import status_bus
+        if connected:
+            status_bus.set_stage("小程序已回连，正在读账号", "", code="识别")
+        else:
+            status_bus.set_stage("还没等到小程序回连", "关掉代理后重新打开小程序再试", code="识别")
+    except Exception:  # noqa: BLE001
+        pass
     return connected, gate
 
 

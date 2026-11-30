@@ -278,6 +278,15 @@ def _wait_miniapp(cfg, state, log=print, probe=None, version=None):
     return ok and not STOP.is_set(), gate
 
 
+def _stage(text, hint="", code="识别") -> None:
+    """给界面底部那条状态条喂一句话（没有任何界面时安静跳过）。"""
+    try:
+        import status_bus
+        status_bus.set_stage(text, hint, code=code)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def collect(cfg: dict, log=print) -> dict:
     """执行一键识别，返回可直接写进 config 的字段字典（含 ok / warnings）。"""
     from client import Client, SharedState, STOP, ensure_cdp_server
@@ -304,6 +313,7 @@ def collect(cfg: dict, log=print) -> dict:
         # 有偏移表才走得到这里；不写警告，只在日志里说明，避免弹窗里塞无意义的行
         log(f"[识别] WMPF {version} 已适配（偏移表里有这个版本，不需要额外处理）")
     log(f"[识别] WMPF 版本 = {version}")
+    _stage("正在准备注入微信小程序", "WMPF %s" % version)
 
     # 2) 起 9421 + 等回连（不注入设备补丁，要读真实值）
     state = SharedState()
@@ -320,6 +330,7 @@ def collect(cfg: dict, log=print) -> dict:
         res["warnings"].append(str(exc))
         return res
 
+    _stage("已注入，正在等小程序回连", "微信里把小程序停在首页，别关掉")
     c = Client(None)
     c.state = state
 
@@ -335,10 +346,12 @@ def collect(cfg: dict, log=print) -> dict:
     derr = getattr(state, "device_error", "") or ""
     if derr:
         log(f"[识别] 小程序环境检查没通过（{derr}）→ 已在窗口里重载过首页")
+        _stage("小程序报环境异常，正在重载首页", "这一步会多等几秒，正常现象")
 
 
     # 3) 账号参数（键名大小写/下划线随便，统一抹掉非字母数字再比对）
     # heal 重载会换掉 CDP 连接，等一下新连接接手再读
+    _stage("正在读小程序里的账号信息")
     hits = {}
     for attempt in range(3):
         c.state = state
@@ -364,6 +377,7 @@ def collect(cfg: dict, log=print) -> dict:
         # 不代点：弹提示框，请用户自己在小程序里点一次「微信登录」。
         # 点完之后 openid/userid 才会写进 storage，程序再读。
         log("[识别] 缓存里没有账号 → 请用户手动点一次小程序里的「微信登录」")
+        _stage("这台电脑上的小程序还没登录", "在微信小程序里点一次「微信登录」")
         try:
             from prompts import ask_login
             ask_login(log=log,
@@ -384,6 +398,7 @@ def collect(cfg: dict, log=print) -> dict:
             time.sleep(2.0)
         if not hits:
             log("[识别] 等了 3 分钟还没读到账号，先按未登录处理")
+            _stage("没读到账号信息", "小程序里点「微信登录」后再点一次一键识别")
     prompts.hide()          # 读到（或放弃）就把"请打开小程序"那个框收走
     if not hits:
         if not state.session_ready.is_set():
@@ -442,6 +457,7 @@ def collect(cfg: dict, log=print) -> dict:
     #    打了补丁之后 wx.getSystemInfoSync 拿到的是我们自己伪造的值（vivo/V2353A），
     #    真值在 Windows 上本身就是 "microsoft / Windows 11 x64"，采不到手机型号。
     #    所以这里直接沿用本地配置，不再浪费一次 eval，也不产生误导性的 device_source。
+    _stage("账号读到了，正在查学校/区域", "要连一次上游，可能等 1-3 秒")
     res["brand"] = cfg.get("brand") or "vivo"
     res["model"] = cfg.get("model") or "V2353A"
     res["device_source"] = "沿用本地配置（PC 上读不到手机型号）"
@@ -494,6 +510,12 @@ def apply_result(res: dict, log=print) -> dict:
             cfg[key] = res[key]
     config.save_config(cfg)
     log(f"[识别] 已保存到 {config.config_path()}")
+    try:
+        import status_bus
+        status_bus.set_stage("识别完成，账号信息已保存", "", code="识别")
+        status_bus.clear_stage()
+    except Exception:  # noqa: BLE001
+        pass
     return cfg
 
 

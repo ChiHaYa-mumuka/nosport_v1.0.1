@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 
 TAG = sys.argv[1] if len(sys.argv) > 1 else "b3"
-VER = "1.0.3"
+VER = "1.0.9"
 ZIPNAME = "Nosport-%s-win64-%s.zip" % (VER, TAG)
 
 HIDDEN = [
@@ -33,6 +33,10 @@ HIDDEN = [
     "splice_route", "texts", "traj_to_txt",
     "upload_traj", "wmpf_hook",
     "qtw_theme", "qt_worker", "ui_port",
+    # 2026-11-30 新增：状态条 / 软件内更新
+    "status_bus", "selfupdate", "update_dialog", "status_pill",
+    # 2026-12-01 新增：问 B「这个微信注册过没有」（老账号不再重填品牌/型号/邀请码）
+    "auth_probe",
 ]
 
 PYC = os.path.join(ROOT, "ui", "_qtw_app_v02.pyc")
@@ -41,7 +45,7 @@ if not os.path.exists(PYC):
 
 args = [
     sys.executable, "-m", "PyInstaller",
-    "--noconfirm", "--clean", "--windowed",
+    "--noconfirm", "--clean", "--windowed", "--noupx",
     "--name", "Nosport",
     "--icon", os.path.join("assets", "app_icon.ico"),
     "--paths", "core", "--paths", "ui",

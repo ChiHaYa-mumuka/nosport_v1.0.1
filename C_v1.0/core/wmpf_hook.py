@@ -661,6 +661,33 @@ class Hooker:
             self._attach(pid)
         return pids
 
+    def close(self) -> None:
+        """卸载本 Hooker 注入的所有脚本并断开 session。
+
+        为什么必须有：frida 的 Interceptor.replace 是进程级的，同一个 WeChatAppEx
+        在被注入第二条 hook.js 之前如果不先卸载第一条，patchCDPFilter 会抛
+        "already replaced this function"，整条脚本在 main() 就结束 —— 表现是
+        小程序再也不拨号 9421，客户端只能干等到超时（2026-11-30 11:15 那次
+        停表卡死就是这么来的）。重复注入前一律先 close()。
+        """
+        with self.lock:
+            scripts = list(self.scripts.items())
+            sessions = list(self.sessions.items())
+            self.scripts.clear()
+            self.sessions.clear()
+            self.failed.clear()
+        for pid, script in scripts:
+            try:
+                script.unload()
+                log(f"unload pid {pid}")
+            except Exception as exc:  # noqa: BLE001
+                log(f"unload pid {pid} 失败 {type(exc).__name__}: {exc}")
+        for pid, sess in sessions:
+            try:
+                sess.detach()
+            except Exception:  # noqa: BLE001
+                pass
+
 
 def _parse_varint(b: bytes, i: int):
     result = 0

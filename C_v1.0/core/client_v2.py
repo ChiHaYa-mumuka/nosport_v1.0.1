@@ -59,7 +59,7 @@ RESULT_FILE = STATE_DIR / "results.jsonl"          # op=done/error 只投递一�
 PENDING_FILE = STATE_DIR / "pending_report.json"   # 断网时补报队列（G9）
 
 DEFAULT_BASE = os.environ.get("C2_BASE", "http://127.0.0.1:8000")
-CLIENT_VER = os.environ.get("C2_VER", "1.0.3")
+CLIENT_VER = os.environ.get("C2_VER", "1.0.9")
 CLIENT_OS = "windows"
 
 # 上游只认小程序请求头；这两个值不含任何秘密，只是伪装客户端标识
@@ -650,7 +650,9 @@ def _code_via_cdp(args) -> str:
 
 # CDP 会话在进程内只起一次：起跑前自检拿它读账号，停表时还要用同一个会话取 code。
 # 重新起 server/hook 会让小程序重新走一次 OnLoadStart，反而更容易断。
-_CDP: dict = {"session": None}
+# hooker 也必须留着：重建时要先 close() 把上一条 hook.js 从 WeChatAppEx 里卸掉，
+# 否则第二条脚本 patchCDPFilter 会报 "already replaced this function" 而整体不生效。
+_CDP: dict = {"session": None, "hooker": None}
 
 
 def _cdp_boot(args):
@@ -685,7 +687,17 @@ def _cdp_boot(args):
     except RuntimeError as e:
         raise CodeUnavailable(f"{e}") from e
 
+    # 重复注入前必须先卸载上一条脚本（frida 的 Interceptor 是进程级的）。
+    old = _CDP.get("hooker")
+    if old is not None:
+        try:
+            old.close()
+        except Exception as e:  # noqa: BLE001
+            log(f"!! 卸载上一条 hook 失败（{type(e).__name__}: {e}）", "warn", code="HOOK_CLOSE")
+        _CDP["hooker"] = None
+        time.sleep(0.3)          # 给 frida 一点时间把 Interceptor 还原干净
     hooker = Hooker(ver, force_scene=False, cdp_filter=True, dump=False, scene_mode="any")
+    _CDP["hooker"] = hooker
     if getattr(args, "no_hook", False):
         # 对照实验：只起 9421 监听，完全不注入 hook（不写 scene/url/mode、不 patch）。
         log(f"no-hook 对照：只监听 9421，不注入任何 hook，等 {wait_s:.0f}s", code="NO_HOOK")
@@ -747,9 +759,19 @@ def _pick_field(hits: dict, field: str) -> str:
     return best[1] if best else ""
 
 
+def _stage(text, hint="", code="阶段") -> None:
+    """给界面底部状态条喂一句话（没有界面时安静跳过）。"""
+    try:
+        import status_bus
+        status_bus.set_stage(text, hint, code=code)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def preflight(args) -> bool:
     """G8：起跑前四步自检。任何一步不过都不许起跑。"""
     log("起跑前自检（G8）…", code="PREFLIGHT")
+    _stage("正在检查微信和小程序", "第 1 步：看电脑版微信开着没")
     # 1) 微信进程在
     if not (_proc_running("Weixin.exe") or _proc_running("WeChat.exe")):
         log("!! 自检失败：没看到电脑版微信进程", "err", code="PREFLIGHT_FAIL")
@@ -757,6 +779,7 @@ def preflight(args) -> bool:
     log("  1/4 微信进程在", code="PREFLIGHT_OK")
 
     # 2) 小程序连着 9421（起 CDP 会话，等回连）
+    _stage("正在注入微信小程序，等它回连", "第 2 步：这一步最慢，等 3-15 秒都正常")
     try:
         c = _cdp_boot(args)
     except CodeUnavailable as e:
@@ -765,6 +788,7 @@ def preflight(args) -> bool:
     log("  2/4 小程序已回连 9421", code="PREFLIGHT_OK")
 
     # 3) 小程序 storage 里的 openid 与本次要跑的一致
+    _stage("正在读小程序的账号信息", "第 3 步")
     want = getattr(args, "openid", "") or ""
     try:
         acc = c.read_account(verbose=False, wait=5.0) or {}
@@ -784,12 +808,14 @@ def preflight(args) -> bool:
     log(f"  3/4 openid 对得上（{u16(got)}…）", code="PREFLIGHT_OK")
 
     # 4) 能取到 code（取到即弃；真正停表时会重新取一个）
+    _stage("正在取登录凭证", "第 4 步：确认停表时能取到 code")
     try:
         code = _code_via_cdp(args)
     except CodeUnavailable as e:
         log(f"!! 自检失败：{e}", "err", code="PREFLIGHT_FAIL")
         return False
     log(f"  4/4 能取到 code（{len(code)} 位，自检用，已弃）", code="PREFLIGHT_OK")
+    _stage("自检通过，正在起跑")
     return True
 
 
@@ -887,6 +913,8 @@ class Runner:
         secs = max(1, min(secs, 3600))
         log(f"[wait] {secs}s（到 {time.strftime('%H:%M:%S', time.localtime(until))}）",
             code="WAIT")
+        _stage("跑步进行中，还剩 %d 分 %d 秒" % (secs // 60, secs % 60),
+               "不要关闭小程序和本程序")
         if self._sleep_until(until, secs):
             # 被 wake 叫醒 = 用户在 GUI 点了「结束本次跑步」，服务端已经把计划
             # 缩到"现在"。这时再报 waited 只会让 B 记一条 CLOCK_SKEW，跳过。
@@ -906,6 +934,9 @@ class Runner:
                 return False
             if secs > 60 and left % 60 == 0:
                 log(f"  还剩 {left}s", level="info")
+            if left % 15 == 0 and left != secs:
+                _stage("跑步进行中，还剩 %d 分 %d 秒" % (left // 60, left % 60),
+                       "不要关闭小程序和本程序")
             if self.stop_event is not None and self.stop_event.is_set():
                 raise LocalStop("本地收到强制中止")
             # 有 wake 就等它（1s 上限），GUI 提前结算时立刻醒来去取新 op
@@ -929,6 +960,7 @@ class Runner:
             raise ValueError("upload op 缺 traj")
 
         self.detail_id = str(fields.get("detailId") or self.detail_id)
+        _stage("正在生成轨迹并上传", "还有最后几步就结束")
         path, digest = build_traj(traj)
         payload = {k: digest[k] for k in DIGEST_KEYS}
         log(f"[upload] 轨迹 {digest['points']} 点｜{digest['size']}B｜"
@@ -970,6 +1002,7 @@ class Runner:
     # -- get_code：现取现用，绝不缓存；CODE_INVALID 最多重取 2 次 --
     def op_get_code(self, op: dict) -> None:
         rid = op.get("request_id") or ""
+        _stage("正在取登录凭证去停表")
         last = ""
         for attempt in range(3):          # 1 次 + 重取 2 次
             code = fetch_code_from(self.a)
@@ -999,6 +1032,7 @@ class Runner:
         self.result = {"op": "done", **res, "recv_ts": now(),
                        "server_time": op.get("server_time")}
         append_jsonl(RESULT_FILE, self.result)
+        _stage("本次跑步已结算", "")
         log("=" * 62, level="ok")
         log(f"本次结果：{'有效' if res.get('valid') else '未达标/无效'}"
             f"｜里程 {res.get('mileage')}｜有效次数 {res.get('valid_count')}"
